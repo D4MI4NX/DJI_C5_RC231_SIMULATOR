@@ -2,9 +2,14 @@
 
 Use a DJI C5 RC231 remote controller as a virtual Xbox 360 gamepad on Windows.
 
-All 4 DJI press buttons are simulated as "X,Y,A,B" gamepad buttons
+The flight sticks are fully usable in X and Y directions and simulate gamepad stick inputs.
 
-The DJI camera scroll wheel simulated as Left/Right Thumb buttons
+All 4 DJI press buttons are simulated as "X,Y,A,B" gamepad buttons and DJI camera scroll wheel simulated as Left/Right Thumb buttons:
+<img width="778" height="563" alt="image" src="https://github.com/user-attachments/assets/03a780b5-187d-4fe0-a85d-1add3d0197c3" />
+
+Press 1-4: Simulated X,Y,A,B
+
+Scoll 5: Left Scroll = Simulated Left Thumb Button, Right Scroll = Simulated Right Thumb Button
 
 ## Requirements
 
