@@ -1,6 +1,6 @@
 # Based on DJI_RC-N1_SIMULATOR_FLY_DCL by IvanYaky.
 # Modified by lyunusl for Windows setup automation, packaging, and lower-latency updates.
-# Modified by Husky for all XBOX Gamepad Button usage
+# Modified by Mjoelnir-Husky to use DJI C5 / RC231 buttons as XBOX gamepad buttons
 
 import argparse
 import ctypes
