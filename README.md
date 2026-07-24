@@ -23,9 +23,9 @@ Scoll 5: Left Scroll = Simulated Left Thumb Button, Right Scroll = Simulated Rig
 2. Install DJI Assistant 2 for Consumer Drones if the controller serial ports do not appear.
 3. Download [DJI_RC-N1_SIMULATOR_FLY_DCL](https://github.com/lyunusl/DJI_RC-N1_SIMULATOR_FLY_DCL/tree/master)
 4. Swap his "main.py" with my "main.py"
-5. Run `run.bat`.
-6. Connect the RC-N1 through the bottom USB-C port.
-7. Have Fun
+5. Connect the RC-N1 through the bottom USB-C port.
+6. Run `run.bat`.
+7. Start your game of choice
 
 ## Notes
 
