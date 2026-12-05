@@ -14,20 +14,19 @@ import vgamepad as vg
 parser = argparse.ArgumentParser(description='DJI RC-N1 Simulator Adapter')
 parser.add_argument('-p', '--port', help='manual RC serial port', default=None)
 parser.add_argument('--debug', action='store_true', help='enable verbose console logging')
+parser.add_argument('--debug-input', action='store_true', help='log input changes')
 parser.add_argument('--serial-timeout', type=float, default=0.02, help='serial read/write timeout in seconds')
 
 args = parser.parse_args()
-gamepad = vg.VX360Gamepad()
-camera = 0
-Button1 = 0
-Button2 = 0
-Button3 = 0
-Button4 = 0
+
 START_BYTE = b'\x55'
-EMPTY_PAYLOAD = bytearray()
 
 def debug(*values):
     if args.debug:
+        print(*values)
+
+def debug_input(*values):
+    if args.debug_input:
         print(*values)
 
 def info(*values):
@@ -41,15 +40,6 @@ def set_high_priority():
     ctypes.windll.kernel32.SetPriorityClass(handle, high_priority_class)
 
 set_high_priority()
-
-events = (
-    gamepad.left_trigger,
-    gamepad.left_joystick(-16384, 16384),
-    gamepad.right_joystick(-16384, 16384),
-    )
-
-gamepad.reset()
-time.sleep(1)
 
 def calc_checksum(packet, plength, crc=(0x0000, 0x1189, 0x2312, 0x329b, 0x4624, 0x57ad, 0x6536, 0x74bf,
     0x8c48, 0x9dc1, 0xaf5a, 0xbed3, 0xca6c, 0xdbe5, 0xe97e, 0xf8f7,
@@ -165,7 +155,7 @@ def open_rc_serial():
     selected_port = args.port or find_rc_serial()
 
     if selected_port is None:
-        debug("could not find RC")
+        info("could not find RC")
         exit(1)
 
     rc_serial = serial.Serial(port=selected_port, baudrate=115200, timeout=args.serial_timeout, write_timeout=args.serial_timeout)
@@ -186,134 +176,140 @@ info('Adapter is running.')
 info('Close this window to stop.')
 
 # Process input (min 364, center 1024, max 1684) -> (min 0, center 16384, max 32768)
-def parseInput(input, name):
-    output = (int.from_bytes(input, byteorder='little') - 1024) * 2 * 4096 // 165
-    if output >= 32768:
-        output = 32767
+def parse_joystick_axis(data: bytearray) -> int:
+    reading = int.from_bytes(data, byteorder='little')
+    converted = (reading - 1024) * 2 * 4096 // 165
+    return min(converted, 2**15-1)
 
-#    print(output, "test")
+class JoystickState:
+    press: bool = False
+    v: float = 0
+    h: float = 0
 
-    return output
+    def format_axes(self) -> str:
+        return f"(V: {self.v}, H: {self.h})"
 
-st = {"rh": 0, "rv": 0, "lh": 0, "lv": 0, "b1": 0, "b2": 0, "b3": 0, "b4": 0, "t1": 0}
+class JoysticksState:
+    left: JoystickState = JoystickState()
+    right: JoystickState = JoystickState()
 
-def update_gamepad():
-    gamepad.left_joystick(int(st["lh"]), int(st["lv"]))
-    gamepad.right_joystick(int(st["rh"]), int(st["rv"]))
-    if camera > 32000:
-        gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_THUMB) #Right Thumb
-        print("Press Right Thumb")
-    if camera < -32000:
-        gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_THUMB) #Left Thumb
-        print("Press Left Thumb")
-    if camera == 0:
-        gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_THUMB) #Right Thumb
-        gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_THUMB) #Left Thumb
-        #print("Release Left/Right Thumb")
-    gamepad.update()
+class ButtonsState:
+    a: bool = False
+    b: bool = False
+    x: bool = False
+    y: bool = False
 
-def update_gamepadbuttons():
-    if Button1 == 1:
-        gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_Y) #Press Y
-        print("Press Button Y")
-    if Button1 == 0:
-        gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_Y) #Release Y
-        #print("Release Button Y")
-    if Button2 == 1:
-        gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_X) #Press X
-        print("Press Button X")
-    if Button2 == 0:
-        gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_X) #Release X
-        #print("Release Button X")
-    if Button3 == 1:
-        gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_A) #Press A
-        print("Press Button A")
-    if Button3 == 0:
-        gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_A) #Release A
-        #print("Release Button A")
-    if Button4 == 1:
-        gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_B) #Press B
-        print("Press Button B")
-    if Button4 == 0:
-        gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_B) #Release B
-        #print("Release Button B")
-    gamepad.update()
+
+def get_input() -> JoysticksState | ButtonsState | None:
+    # read channel values
+    send_duml(s, 0x0a, 0x06, 0x40, 0x06, 0x01, b'')
+    send_duml(s, 0x0a, 0x06, 0x40, 0x06, 0x27, b'')
+
+    # read duml
+    buffer = bytearray()
+    while True:
+        b = s.read(1)
+        if b != START_BYTE:
+            break
+
+        buffer.extend(b)
+        ph = s.read(2)
+        buffer.extend(ph)
+        ph = struct.unpack('<H', ph)[0]
+        pl = 0b0000001111111111 & ph
+        pc = s.read(1)
+        buffer.extend(pc)
+        pd = s.read(pl - 4)
+        buffer.extend(pd)
+        break
+
+    data = buffer
+
+    # Reverse-engineered. Controller input seems to always be len 38.
+    match len(data):
+        case 38:
+            state = JoysticksState()
+
+            state.right = JoystickState()
+            state.right.h = parse_joystick_axis(data[13:15])
+            state.right.v = parse_joystick_axis(data[16:18])
+
+            state.left = JoystickState()
+            state.left.v = parse_joystick_axis(data[19:21])
+            state.left.h = parse_joystick_axis(data[22:24])
+
+            camera = parse_joystick_axis(data[25:27])
+            state.right.press = 32000 < camera
+            state.left.press = camera < -32000
+
+            return state
+        case 58:
+            state = ButtonsState()
+
+            bytes = data[28:30]
+            ival = int.from_bytes(bytes, byteorder="big")
+
+            state.x = ival & 0x1060 == 0x1060
+            state.y = ival & 0x1080 == 0x1080
+            state.a = ival & 0x1004 == 0x1004
+            state.b = ival & 0x1002 == 0x1002
+
+            return state
+
+    return None
+
+def update_gamepad_joysticks(gp: vg.VX360Gamepad, state: JoysticksState, last_state: JoysticksState):
+    if state.left.h != last_state.left.h or state.left.v != last_state.left.v:
+        debug_input(f"Left: {state.left.format_axes()}")
+        gp.left_joystick(state.left.h, state.left.v)
+
+    set_button_state(gp, vg.XUSB_BUTTON.XUSB_GAMEPAD_LEFT_THUMB, state.left.press, last_state.left.press)
+
+    if state.right.h != last_state.right.h or state.right.v != last_state.right.v:
+        debug_input(f"Right: {state.right.format_axes()}")
+        gp.right_joystick(state.right.h, state.right.v)
+
+    set_button_state(gp, vg.XUSB_BUTTON.XUSB_GAMEPAD_RIGHT_THUMB, state.right.press, last_state.right.press)
+
+def set_button_state(gp: vg.VX360Gamepad, button: vg.XUSB_BUTTON, state: bool, last_state: bool):
+    if state == last_state:
+        return
+    elif state:
+        debug_input("Press", button.name)
+        gp.press_button(button)
+    else:
+        debug_input("Release", button.name)
+        gp.release_button(button)
+
+def update_gamepad_buttons(gp: vg.VX360Gamepad, state: ButtonsState, last_state: ButtonsState):
+    set_button_state(gp, vg.XUSB_BUTTON.XUSB_GAMEPAD_Y, state.y, last_state.y)
+    set_button_state(gp, vg.XUSB_BUTTON.XUSB_GAMEPAD_X, state.x, last_state.x)
+    set_button_state(gp, vg.XUSB_BUTTON.XUSB_GAMEPAD_A, state.a, last_state.a)
+    set_button_state(gp, vg.XUSB_BUTTON.XUSB_GAMEPAD_B, state.b, last_state.b)
 
 try:
     # enable simulator mode for RC (without this stick positions are sent very slow by RC)
     send_duml(s, 0x0a, 0x06, 0x40, 0x06, 0x24, bytearray.fromhex('01'))
 
+    gamepad = vg.VX360Gamepad()
+
+    last_input_joysticks = JoysticksState()
+    last_input_buttons = ButtonsState()
+
     while True:
+        input = get_input()
 
-        #time.sleep(0.1)
-        # read channel values
-        #send_duml(s, 0x0a, 0x06, 0x40, 0x06, 0x01, EMPTY_PAYLOAD)
-        send_duml(s, 0x0a, 0x06, 0x40, 0x06, 0x01, bytearray.fromhex(''))
-        send_duml(s, 0x0a, 0x06, 0x40, 0x06, 0x27, bytearray.fromhex(''))
-        #s.write(bytearray.fromhex('55 0d 04 33 0a 06 eb 34 40 06 01 74 24'))
-        # Don't write to a new line every time.
-#        print('\rPinged. ', end='')
+        if isinstance(input, JoysticksState):
+            update_gamepad_joysticks(gamepad, input, last_input_joysticks)
+            last_input_joysticks = input
+        elif isinstance(input, ButtonsState):
+            update_gamepad_buttons(gamepad, input, last_input_buttons)
+            last_input_buttons = input
+        else:
+            continue
 
-        # read duml
-        buffer = bytearray.fromhex('')
-        while True:
-            b = s.read(1)
-            if b == bytearray.fromhex('55'):
-                buffer.extend(b)
-                ph = s.read(2)
-                buffer.extend(ph)
-                ph = struct.unpack('<H', ph)[0]
-                pl = 0b0000001111111111 & ph
-                pv = 0b1111110000000000 & ph
-                pv = pv >> 10
-                pc = s.read(1)
-                buffer.extend(pc)
-                pd = s.read(pl - 4)
-                buffer.extend(pd)
-                break
-            else:
-                break
-        data = buffer
-        if len(data) == 58:
-            #print(str(len(data)) + "\t" + ' '.join(format(x, '02x') for x in data))
-            pass
+        gamepad.update()
 
-        # Reverse-engineered. Controller input seems to always be len 38.
-        if len(data) == 38:
-            # Reverse-engineered
-            st["rh"] = parseInput(data[13:15], 'lv')
-            st["rv"] = parseInput(data[16:18], 'lh')
-
-            st["lv"] = parseInput(data[19:21], 'rv')
-            st["lh"] = parseInput(data[22:24], 'rh')
-
-            camera = parseInput(data[25:27], 'cam')
-            update_gamepad()
-
-        if len(data) == 58:
-            bytes = data[28:30]
-            ival = int.from_bytes(bytes, byteorder="big")
-            bits = bin(ival).lstrip('0b')
-            #print(ival & 0x2060 == 0x2060)
-            #print(bits)
-            Button1 = st['b1'] = 1 if ival & 0x1060 == 0x1060 else 0
-            Button2 = st['b2'] = 1 if ival & 0x1080 == 0x1080 else 0
-            Button3 = st['b3'] = 1 if ival & 0x1004 == 0x1004 else 0
-            Button4 = st['b4'] = 1 if ival & 0x1002 == 0x1002 else 0
-
-            bytes2 = data[27:29]
-            ival2 = int.from_bytes(bytes2, byteorder="big")
-            bits2 = bin(ival2).lstrip('0b')
-            st['t1'] = 32767 if ival2 == 0x0 else -32767 if ival2 & 0x20 == 0x20 else 0
-            update_gamepadbuttons()
-            #print(st)
-            #time.sleep(0.1)
-        #else:
-            # print(len(data))
-
-            # Log to console.
-            #print('L: H{0:06d},V{1:06d}; R: H{2:06d},V{3:06d}, CAM: {4:06d}\n'.format(left_horizontal, left_vertical, right_horizontal, right_vertical, camera), end='')
-        
 except serial.SerialException as e:
     # Stylistic: Newline to stop data update and spacing.
     print('\n\nCould not read/write:', e)
