@@ -12,7 +12,7 @@ import serial.tools.list_ports
 import vgamepad as vg
 
 parser = argparse.ArgumentParser(description='DJI RC-N1 Simulator Adapter')
-parser.add_argument('-p', '--port', help='fallback RC serial port', default="COM6")
+parser.add_argument('-p', '--port', help='manual RC serial port', default=None)
 parser.add_argument('--debug', action='store_true', help='enable verbose console logging')
 parser.add_argument('--serial-timeout', type=float, default=0.02, help='serial read/write timeout in seconds')
 
@@ -150,21 +150,23 @@ def send_duml(s, source, target, cmd_type, cmd_set, cmd_id, payload = None):
 
     sequence_number += 1
 
-def open_rc_serial():
-    selected_port = None
+def find_rc_serial() -> str | None:
     ports = serial.tools.list_ports.comports(True)
 
-    for port in ports:
-        log(port.description)
-        if port.description.find("For Protocol") != -1:
-            selected_port = port.name
-            log("found DJI USB VCOM For Protocol")
-            break
-        log("skip")
+    for p in reversed(ports):
+        log(f"{p.device}: {p.manufacturer} {p.product} \"{p.description}\"")
+        if p.manufacturer == "DJI":
+            status(f"Found {p.manufacturer} {p.product} RC at {p.device}")
+            return p.device
+
+    return None
+
+def open_rc_serial():
+    selected_port = args.port or find_rc_serial()
 
     if selected_port is None:
-        selected_port = args.port
-        log('Using fallback serial port:', selected_port)
+        log("could not find RC")
+        exit(1)
 
     rc_serial = serial.Serial(port=selected_port, baudrate=115200, timeout=args.serial_timeout, write_timeout=args.serial_timeout)
     rc_serial.reset_input_buffer()
