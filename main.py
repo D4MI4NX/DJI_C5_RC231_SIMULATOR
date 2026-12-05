@@ -26,11 +26,11 @@ Button4 = 0
 START_BYTE = b'\x55'
 EMPTY_PAYLOAD = bytearray()
 
-def log(*values):
+def debug(*values):
     if args.debug:
         print(*values)
 
-def status(*values):
+def info(*values):
     print(*values)
 
 def set_high_priority():
@@ -154,9 +154,9 @@ def find_rc_serial() -> str | None:
     ports = serial.tools.list_ports.comports(True)
 
     for p in reversed(ports):
-        log(f"{p.device}: {p.manufacturer} {p.product} \"{p.description}\"")
+        debug(f"{p.device}: {p.manufacturer} {p.product} \"{p.description}\"")
         if p.manufacturer == "DJI":
-            status(f"Found {p.manufacturer} {p.product} RC at {p.device}")
+            info(f"Found {p.manufacturer} {p.product} RC at {p.device}")
             return p.device
 
     return None
@@ -165,16 +165,16 @@ def open_rc_serial():
     selected_port = args.port or find_rc_serial()
 
     if selected_port is None:
-        log("could not find RC")
+        debug("could not find RC")
         exit(1)
 
     rc_serial = serial.Serial(port=selected_port, baudrate=115200, timeout=args.serial_timeout, write_timeout=args.serial_timeout)
     rc_serial.reset_input_buffer()
     rc_serial.reset_output_buffer()
-    status('Opened serial port:', rc_serial.name)
+    info('Opened serial port:', rc_serial.name)
     return rc_serial
 
-status('DJI RC-N1 Simulator Adapter')
+info('DJI RC-N1 Simulator Adapter')
 # Open serial.
 try:
     s = open_rc_serial()
@@ -182,8 +182,8 @@ except serial.SerialException as e:
     print('Could not open serial port:', e)
     exit(1)
 
-status('Adapter is running.')
-status('Close this window to stop.')
+info('Adapter is running.')
+info('Close this window to stop.')
 
 # Process input (min 364, center 1024, max 1684) -> (min 0, center 16384, max 32768)
 def parseInput(input, name):
@@ -323,4 +323,4 @@ except KeyboardInterrupt:
 
     pass
 
-status('Stopping.')
+info('Stopping.')
